@@ -73,9 +73,9 @@ impl<'pixels> Image<'pixels> {
         Image::new_internal(attr, PixelsSource::Callback(Box::new(convert_row_fn)), width, height, gamma)
     }
 
-    pub(crate) fn free_histogram_inputs(&mut self) {
+    pub(crate) fn free_histogram_inputs(&mut self, force: bool) {
         // importance_map must stay for remapping, because remap performs kmeans on potentially-unimportant pixels
-        self.px.free_histogram_inputs();
+        self.px.free_histogram_inputs(force);
     }
 
     pub(crate) fn new_internal(

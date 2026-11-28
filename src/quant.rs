@@ -90,7 +90,7 @@ impl QuantizationResult {
             return Err(Error::Aborted);
         }
 
-        image.free_histogram_inputs();
+        image.free_histogram_inputs(false);
 
         let mut palette = self.palette.clone();
         let mut remapped = Box::new(Remapped {

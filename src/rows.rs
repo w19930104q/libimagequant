@@ -128,8 +128,19 @@ impl<'pixels, 'rows> DynamicRows<'pixels, 'rows> {
 
     fn row_rgba<'px>(&'px self, temp_row: &'px mut [MaybeUninit<RGBA>], row: usize) -> &'px [RGBA] {
         match &self.pixels {
-            PixelsSource::Pixels { rows, .. } => unsafe {
-                slice::from_raw_parts(rows.as_slice()[row].0, self.width())
+            PixelsSource::Pixels { rows, .. } => {
+                let rows_slice = rows.as_slice();
+                if rows_slice.is_empty() {
+                    // Rows freed after histogram input; fall back to f_pixels if available
+                    if let Some(f_pixels) = &self.f_pixels {
+                        let src = &f_pixels[self.width() * row..];
+                        for (d, s) in temp_row.iter_mut().zip(src) {
+                            d.write(s.to_rgb(self.gamma));
+                        }
+                        return unsafe { slice_assume_init_mut(temp_row) };
+                    }
+                }
+                unsafe { slice::from_raw_parts(rows_slice[row].0, self.width()) }
             },
             PixelsSource::Callback(cb) => {
                 cb(temp_row, row);
@@ -243,13 +254,14 @@ impl<'pixels, 'rows> DynamicRows<'pixels, 'rows> {
         Ok(())
     }
 
-    pub fn free_histogram_inputs(&mut self) {
-        if self.f_pixels.is_some() {
-            self.pixels = PixelsSource::Pixels {
-                rows: SeaCow::borrowed(&[]),
-                pixels: None,
-            };
+    pub fn free_histogram_inputs(&mut self, force: bool) {
+        if !force && self.f_pixels.is_none() {
+            return;
         }
+        self.pixels = PixelsSource::Pixels {
+            rows: SeaCow::borrowed(&[]),
+            pixels: None,
+        };
     }
 
     #[inline(always)]

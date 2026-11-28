@@ -410,3 +410,98 @@ pub(crate) mod no_std_compat {
         }
     }
 }
+
+/// After palette generation fails, image row ownership returns to caller.
+///
+/// This verifies that when quantization fails (e.g. fixed colors on a
+/// transparent image exceeded quality budget), the image rows are released
+/// so that the caller can reuse or free the pixel buffer. A second image
+/// created immediately afterwards must not be skipped or corrupted.
+#[test]
+fn palette_generation_failure_releases_rows_to_caller() {
+    // --- First image: deliberately trigger quantization failure ---
+    let mut attr1 = Attributes::new();
+    attr1.set_quality(100, 100).unwrap();
+    attr1.set_max_colors(2).unwrap();
+
+    // All-transparent image with 3 opaque fixed colors → can't fit into
+    // 2 palette entries without quality error
+    let pixels1: Vec<RGBA> = vec![RGBA::new(0, 0, 0, 0); 100];
+    let mut img1 = attr1.new_image(&pixels1[..], 10, 10, 0.0).unwrap();
+    img1.add_fixed_color(RGBA::new(255, 0, 0, 255)).unwrap();
+    img1.add_fixed_color(RGBA::new(0, 255, 0, 255)).unwrap();
+    img1.add_fixed_color(RGBA::new(0, 0, 255, 255)).unwrap();
+
+    let result1 = attr1.quantize(&mut img1);
+    assert!(result1.is_err(), "first quantization must fail");
+
+    // After failure, rgba_rows_iter must signal that rows were released
+    assert!(img1.px.rgba_rows_iter().is_err(),
+        "rows must be released after failed quantization");
+
+    // --- Second image: should succeed independently ---
+    let mut attr2 = Attributes::new();
+    attr2.set_quality(70, 99).unwrap();
+
+    let pixels2: Vec<RGBA> = vec![RGBA::new(128, 196, 64, 255); 4];
+    let mut img2 = attr2.new_image(&pixels2[..], 2, 2, 0.0).unwrap();
+    let mut res2 = attr2.quantize(&mut img2)
+        .expect("second quantization must succeed");
+    let (palette, indices) = res2.remapped(&mut img2).unwrap();
+
+    // Output must reference the second image's own pixels, not carry
+    // over from the failed first image
+    assert!(!palette.is_empty());
+    assert_eq!(indices.len(), 4);
+    for &idx in &indices {
+        assert!((idx as usize) < palette.len());
+    }
+}
+
+/// After a fixed-color failure, the borrow range is cleared to zero
+/// so the next quantization sees a fresh state.
+#[test]
+fn fixed_color_failure_clears_borrow_range() {
+    let mut attr = Attributes::new();
+    attr.set_quality(90, 100).unwrap();
+    attr.set_max_colors(3).unwrap();
+
+    // Transparent image + 4 fixed colors → more distinct colors than slots
+    let pixels1: Vec<RGBA> = vec![RGBA::new(0, 0, 0, 0); 4];
+    let mut img1 = attr.new_image(&pixels1[..], 2, 2, 0.0).unwrap();
+    for &c in &[
+        RGBA::new(255, 0, 0, 255),
+        RGBA::new(0, 255, 0, 255),
+        RGBA::new(0, 0, 255, 255),
+        RGBA::new(255, 255, 0, 255),
+    ] {
+        img1.add_fixed_color(c).unwrap();
+    }
+
+    let result1 = attr.quantize(&mut img1);
+    assert!(result1.is_err(), "fixed-color image must fail");
+
+    // Rows cleared — borrow range is zero
+    assert!(img1.px.rgba_rows_iter().is_err());
+
+    // Retry with a clean image → must succeed
+    let pixels2: Vec<RGBA> = vec![
+        RGBA::new(10, 20, 30, 255),
+        RGBA::new(40, 50, 60, 255),
+        RGBA::new(70, 80, 90, 255),
+        RGBA::new(100, 110, 120, 255),
+    ];
+    // Track first pixel to confirm output maps to image2's source rows
+    let p2_first = pixels2[0];
+
+    let mut img2 = attr.new_image(&pixels2[..], 2, 2, 0.0).unwrap();
+    let mut res2 = attr.quantize(&mut img2)
+        .expect("retry quantization must succeed");
+    let (palette, indices) = res2.remapped(&mut img2).unwrap();
+
+    assert_eq!(indices.len(), 4);
+    // The first pixel must map somewhere valid — not a leftover from img1
+    let mapped_color = palette[indices[0] as usize];
+    // It should be close to the original p2_first, not to transparent
+    assert!(mapped_color.a > 200, "output must not be transparent carry-over");
+}

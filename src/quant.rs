@@ -79,7 +79,8 @@ impl QuantizationResult {
     #[doc(hidden)]
     pub fn optionally_prepare_for_dithering_with_background_set(&mut self, image: &mut Image<'_>, output_buf: &mut [MaybeUninit<PalIndexRemap>]) -> Result<(), Error> {
         let mut output_pixels = RowBitmapMut::new_contiguous(output_buf, image.width());
-        Self::optionally_generate_dither_map(self.use_dither_map, image, true, &mut output_pixels, &mut self.palette)?;
+        let mut tmp_palette = self.palette.clone();
+        Self::optionally_generate_dither_map(self.use_dither_map, image, true, &mut output_pixels, &mut tmp_palette)?;
         Ok(())
     }
 
@@ -129,7 +130,8 @@ impl QuantizationResult {
         }
 
         // If dithering (with dither map) is required, this image is used to find areas that require dithering
-        let (palette_error, row_pointers_remapped) = remap_to_palette(&mut image.px, None, image.importance_map.as_deref(), output_pixels, palette)?;
+        let mut tmp_pal = palette.clone();
+        let (palette_error, row_pointers_remapped) = remap_to_palette(&mut image.px, None, image.importance_map.as_deref(), output_pixels, &mut tmp_pal)?;
         image.update_dither_map(&row_pointers_remapped, &*palette, uses_background)?;
         Ok(Some(palette_error))
     }

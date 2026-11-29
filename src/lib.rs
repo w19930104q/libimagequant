@@ -188,6 +188,80 @@ fn poke_it() {
 }
 
 #[test]
+fn two_transparent_images_dithering_independence() {
+    // Reproduction: two images with different alpha, 8-color quantization with dithering.
+    // Bug: second image's dithering read stale indices from dither-map pass
+    // that referenced pre-refinement palette state.
+    let w = 32;
+    let h = 32;
+
+    let mut pixels1 = Vec::new();
+    let mut pixels2 = Vec::new();
+    for y in 0..h {
+        for x in 0..w {
+            let r = (x * 8) as u8;
+            let g = (y * 8) as u8;
+            let b = 128u8;
+            let a1: u8 = if x < 16 && y < 16 { 255 } else { 128 };
+            let a2: u8 = if x >= 16 && y < 16 { 255 } else { 64 };
+            pixels1.push(RGBA::new(r, g, b, a1));
+            pixels2.push(RGBA::new(r, g, b, a2));
+        }
+    }
+
+    let mut attr = Attributes::new();
+    attr.set_max_colors(8).unwrap();
+    attr.set_speed(5).unwrap();
+
+    // Image 1
+    let mut img1 = attr.new_image(&pixels1[..], w, h, 0.0).unwrap();
+    let mut res1 = attr.quantize(&mut img1).unwrap();
+    res1.set_dithering_level(1.0).unwrap();
+    let (pal1, idx1) = res1.remapped(&mut img1).unwrap();
+    let max1 = pal1.len() as u8 - 1;
+    for &idx in &idx1 {
+        assert!(idx <= max1, "Image 1 index {idx} exceeds palette range {max1}");
+    }
+
+    // Image 2: separate QuantizationResult
+    let mut img2 = attr.new_image(&pixels2[..], w, h, 0.0).unwrap();
+    let mut res2 = attr.quantize(&mut img2).unwrap();
+    res2.set_dithering_level(1.0).unwrap();
+    let (pal2, idx2) = res2.remapped(&mut img2).unwrap();
+    let max2 = pal2.len() as u8 - 1;
+    for &idx in &idx2 {
+        assert!(idx <= max2, "Image 2 index {idx} exceeds palette range {max2}");
+    }
+
+    // Shared QuantizationResult: second image uses first image's palette
+    let mut attr3 = Attributes::new();
+    attr3.set_max_colors(8).unwrap();
+    attr3.set_speed(5).unwrap();
+
+    let mut img3 = attr3.new_image(&pixels1[..], w, h, 0.0).unwrap();
+    let mut res = attr3.quantize(&mut img3).unwrap();
+    res.set_dithering_level(1.0).unwrap();
+    let (pal3, idx3) = res.remapped(&mut img3).unwrap();
+    let max3 = pal3.len() as u8 - 1;
+    for &idx in &idx3 {
+        assert!(idx <= max3, "Shared-res image 1 index {idx} exceeds palette range {max3}");
+    }
+
+    let mut img4 = attr3.new_image(&pixels2[..], w, h, 0.0).unwrap();
+    let (pal4, idx4) = res.remapped(&mut img4).unwrap();
+    let max4 = pal4.len() as u8 - 1;
+    for &idx in &idx4 {
+        assert!(idx <= max4, "Shared-res image 2 index {idx} exceeds palette range {max4}");
+    }
+
+    // Verify that dithering produces diverse indices (not all same index)
+    let unique1: std::collections::HashSet<u8> = idx1.iter().copied().collect();
+    let unique2: std::collections::HashSet<u8> = idx2.iter().copied().collect();
+    assert!(unique1.len() > 1, "Image 1 dithering should produce multiple indices");
+    assert!(unique2.len() > 1, "Image 2 dithering should produce multiple indices");
+}
+
+#[test]
 fn set_importance_map() {
     let liq = new();
     let bitmap = &[RGBA::new(255, 0, 0, 255), RGBA::new(0u8, 0, 255, 255)];

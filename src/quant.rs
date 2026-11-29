@@ -107,14 +107,13 @@ impl QuantizationResult {
                 return Err(Error::Aborted);
             }
 
-            let output_image_is_remapped = dither_map_error.is_some();
             let palette_error = dither_map_error.or(self.palette_error);
 
             // remapping above was the last chance to do K-Means iteration, hence the final palette is set after remapping
             palette.init_int_palette(&mut remapped.int_palette, self.gamma, self.min_posterization_output);
             remapped.palette_error = palette_error;
             let max_dither_error = (palette_error.unwrap_or(quality_to_mse(80)) * 2.4).max(quality_to_mse(35)) as f32;
-            remap_to_palette_floyd(image, output_pixels, &palette, self, max_dither_error, output_image_is_remapped)?;
+            remap_to_palette_floyd(image, output_pixels, &palette, self, max_dither_error)?;
         }
         self.remapped = Some(remapped);
         Ok(())

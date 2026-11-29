@@ -144,11 +144,8 @@ fn get_dithered_pixel(dither_level: f32, max_dither_error: f32, thiserr: f_pixel
     })
 }
 
-/// Uses edge/noise map to apply dithering only to flat areas. Dithering on edges creates jagged lines, and noisy areas are "naturally" dithered.
-///
-///  If `output_image_is_remapped` is true, only pixels noticeably changed by error diffusion will be written to output image.
 #[inline(never)]
-pub(crate) fn remap_to_palette_floyd(input_image: &mut Image, mut output_pixels: RowBitmapMut<'_, MaybeUninit<PalIndexRemap>>, palette: &PalF, quant: &QuantizationResult, max_dither_error: f32, output_image_is_remapped: bool) -> Result<(), Error> {
+pub(crate) fn remap_to_palette_floyd(input_image: &mut Image, mut output_pixels: RowBitmapMut<'_, MaybeUninit<PalIndexRemap>>, palette: &PalF, quant: &QuantizationResult, max_dither_error: f32) -> Result<(), Error> {
     let progress_stage1 = if quant.use_dither_map != DitherMapMode::None { 20 } else { 0 };
 
     let width = input_image.width();
@@ -180,9 +177,6 @@ pub(crate) fn remap_to_palette_floyd(input_image: &mut Image, mut output_pixels:
         base_dithering_level *= 1. / 255.; // dither_map is in 0-255 scale
     }
 
-    // when using remapping on top of a background, lots of pixels may be transparent, making poor guesses
-    // (guesses are only for speed, don't affect visuals)
-    let guess_from_remapped_pixels = output_image_is_remapped && background.is_none();
 
     input_image.px.prepare_iter(&mut temp_row, true)?;
     let input_image_px = &input_image.px;
@@ -212,7 +206,7 @@ pub(crate) fn remap_to_palette_floyd(input_image: &mut Image, mut output_pixels:
                     let bg_pixels = background.as_mut().map(|b| b.row_f(&mut temp_row, row as _)).unwrap_or(&[]);
                     let dither_map = dither_map.get(row * width .. row * width + width).unwrap_or(&[]);
                     let scan_forward = row & 1 == 0;
-                    dither_row(row_pixels, &mut discard_row, width as u32, dither_map, base_dithering_level, max_dither_error, n, palette, transparent_index, bg_pixels, guess_from_remapped_pixels, &mut diffusion, scan_forward);
+                    dither_row(row_pixels, &mut discard_row, width as u32, dither_map, base_dithering_level, max_dither_error, n, palette, transparent_index, bg_pixels, &mut diffusion, scan_forward);
                 }
             }
             // parallel remap makes progress not very useful
@@ -226,7 +220,7 @@ pub(crate) fn remap_to_palette_floyd(input_image: &mut Image, mut output_pixels:
                     let bg_pixels = background.as_mut().map(|b| b.row_f(&mut temp_row, row as _)).unwrap_or(&[]);
                     let dither_map = dither_map.get(row * width .. row * width + width).unwrap_or(&[]);
                     let scan_forward = row & 1 == 0;
-                    dither_row(row_pixels, output_pixels_row, width as u32, dither_map, base_dithering_level, max_dither_error, n, palette, transparent_index, bg_pixels, guess_from_remapped_pixels, &mut diffusion, scan_forward);
+                    dither_row(row_pixels, output_pixels_row, width as u32, dither_map, base_dithering_level, max_dither_error, n, palette, transparent_index, bg_pixels, &mut diffusion, scan_forward);
                 }
             });
             chunk_start_row += chunk_len;
@@ -236,7 +230,7 @@ pub(crate) fn remap_to_palette_floyd(input_image: &mut Image, mut output_pixels:
 }
 
 #[inline(never)]
-fn dither_row(row_pixels: &[f_pixel], output_pixels_row: &mut [MaybeUninit<PalIndexRemap>], width: u32, dither_map: &[u8], base_dithering_level: f32, max_dither_error: f32, n: &Nearest, palette: &[f_pixel], transparent_index: PalIndexRemap, bg_pixels: &[f_pixel], guess_from_remapped_pixels: bool, diffusion: &mut [f_pixel], even_row: bool) {
+fn dither_row(row_pixels: &[f_pixel], output_pixels_row: &mut [MaybeUninit<PalIndexRemap>], width: u32, dither_map: &[u8], base_dithering_level: f32, max_dither_error: f32, n: &Nearest, palette: &[f_pixel], transparent_index: PalIndexRemap, bg_pixels: &[f_pixel], diffusion: &mut [f_pixel], even_row: bool) {
     let width = width as usize;
     assert_eq!(row_pixels.len(), width);
     assert_eq!(output_pixels_row.len(), width);
@@ -263,11 +257,7 @@ fn dither_row(row_pixels: &[f_pixel], output_pixels_row: &mut [MaybeUninit<PalIn
         }
 
         let spx = get_dithered_pixel(dither_level, max_dither_error, thiserr[1], input_px);
-        let guessed_match = if guess_from_remapped_pixels {
-            unsafe { output_pixels_row[col].assume_init() }
-        } else {
-            last_match
-        };
+        let guessed_match = last_match;
         let (matched, dither_diff) = n.search(&spx, guessed_match as _);
         let mut matched = matched as PalIndexRemap;
         last_match = matched as PalIndexRemap;

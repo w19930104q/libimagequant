@@ -90,8 +90,6 @@ impl QuantizationResult {
             return Err(Error::Aborted);
         }
 
-        image.free_histogram_inputs();
-
         let mut palette = self.palette.clone();
         let mut remapped = Box::new(Remapped {
             int_palette: Palette { count: 0, entries: [RGBA::default(); MAX_COLORS] },
@@ -99,11 +97,27 @@ impl QuantizationResult {
         });
         if self.dither_level == 0. {
             palette.init_int_palette(&mut remapped.int_palette, self.gamma, self.min_posterization_output);
-            remapped.palette_error = Some(remap_to_palette(&mut image.px, image.background.as_deref_mut(), image.importance_map.as_deref(), &mut output_pixels, &mut palette)?.0);
+            let remap_result = remap_to_palette(&mut image.px, image.background.as_deref_mut(), image.importance_map.as_deref(), &mut output_pixels, &mut palette);
+            match remap_result {
+                Ok((error, _)) => {
+                    remapped.palette_error = Some(error);
+                },
+                Err(e) => {
+                    image.px.clear_f_pixels();
+                    return Err(e);
+                },
+            }
         } else {
             let uses_background = image.background.is_some();
-            let dither_map_error = Self::optionally_generate_dither_map(self.use_dither_map, image, uses_background, &mut output_pixels, &mut palette)?;
+            let dither_map_error = match Self::optionally_generate_dither_map(self.use_dither_map, image, uses_background, &mut output_pixels, &mut palette) {
+                Ok(e) => e,
+                Err(e) => {
+                    image.px.clear_f_pixels();
+                    return Err(e);
+                },
+            };
             if self.remap_progress(progress_stage1 as f32 * 0.5) {
+                image.px.clear_f_pixels();
                 return Err(Error::Aborted);
             }
 
@@ -114,8 +128,13 @@ impl QuantizationResult {
             palette.init_int_palette(&mut remapped.int_palette, self.gamma, self.min_posterization_output);
             remapped.palette_error = palette_error;
             let max_dither_error = (palette_error.unwrap_or(quality_to_mse(80)) * 2.4).max(quality_to_mse(35)) as f32;
-            remap_to_palette_floyd(image, output_pixels, &palette, self, max_dither_error, output_image_is_remapped)?;
+            if let Err(e) = remap_to_palette_floyd(image, output_pixels, &palette, self, max_dither_error, output_image_is_remapped) {
+                image.px.clear_f_pixels();
+                return Err(e);
+            }
         }
+
+        image.free_histogram_inputs();
         self.remapped = Some(remapped);
         Ok(())
     }

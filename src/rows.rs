@@ -43,7 +43,7 @@ impl<'pixels> PixelsSource<'pixels, '_> {
 pub(crate) struct DynamicRows<'pixels, 'rows> {
     pub(crate) width: u32,
     pub(crate) height: u32,
-    f_pixels: Option<Box<[f_pixel]>>,
+    pub(crate) f_pixels: Option<Box<[f_pixel]>>,
     pixels: PixelsSource<'pixels, 'rows>,
     pub(crate) gamma: f64,
 }
@@ -250,6 +250,10 @@ impl<'pixels, 'rows> DynamicRows<'pixels, 'rows> {
                 pixels: None,
             };
         }
+    }
+
+    pub(crate) fn clear_f_pixels(&mut self) {
+        self.f_pixels = None;
     }
 
     #[inline(always)]

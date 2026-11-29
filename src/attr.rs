@@ -83,8 +83,16 @@ impl Attributes {
     /// Generate palette for the image
     pub fn quantize(&self, image: &mut Image<'_>) -> Result<QuantizationResult, Error> {
         let mut hist = Histogram::new(self);
-        hist.add_image(self, image)?;
-        hist.quantize_internal(self, false)
+        let add_result = hist.add_image(self, image);
+        if add_result.is_err() {
+            image.px.clear_f_pixels();
+            return add_result;
+        }
+        let quant_result = hist.quantize_internal(self, false);
+        if quant_result.is_err() {
+            image.px.clear_f_pixels();
+        }
+        quant_result
     }
 
     /// It's better to use `set_quality()`

@@ -210,6 +210,59 @@ fn thread() {
 }
 
 #[test]
+fn fixed_color_fail_retry_quantize() {
+    // Simulates: image with read-once pixel rows, fixed-color-fail, retry=quantize.
+    // After palette generation fails, image row ownership returns to the caller,
+    // and the borrowed range (f_pixels) is cleared so the library no longer holds
+    // the previous image's rows. A subsequent retry uses the correct source rows.
+
+    let width = 4usize;
+    let height = 4usize;
+    let pixels: Vec<RGBA> = (0..(width * height) as u8).map(|i| {
+        RGBA::new(i.wrapping_mul(17), i.wrapping_mul(43), i.wrapping_mul(89), 255)
+    }).collect();
+
+    let mut attr = Attributes::new();
+    attr.set_max_colors(2).unwrap();
+    // Set a very high minimum quality that cannot be met with only 2 colors +
+    // a fixed transparent color, triggering QualityTooLow.
+    attr.set_quality(95, 100).unwrap();
+    attr.set_speed(10).unwrap();
+
+    let mut img = attr.new_image(&pixels, width, height, 0.0).unwrap();
+    img.add_fixed_color(RGBA::new(0, 0, 0, 0)).unwrap();
+
+    // First quantization attempt: expect failure due to quality constraint
+    let first_result = attr.quantize(&mut img);
+    assert!(first_result.is_err(), "first quantization with fixed color should fail (QualityTooLow)");
+
+    // After failure, f_pixels must be cleared — the library no longer holds
+    // the previous image's rows internally.
+    assert!(img.px.f_pixels.is_none(),
+        "f_pixels must be cleared after failed quantization, so library no longer holds image rows");
+
+    // Retry with relaxed quality — must succeed using the original source rows
+    attr.set_quality(0, 100).unwrap();
+    let mut res = attr.quantize(&mut img).unwrap();
+
+    // Verify the output palette comes from this image's source rows, not stale data
+    let pal = res.palette();
+    assert!(!pal.is_empty(), "palette must not be empty after successful retry");
+
+    // Remap and verify output uses correct source rows
+    res.set_dithering_level(0.0).unwrap();
+    let (_pal, indices) = res.remapped(&mut img).unwrap();
+    assert_eq!(indices.len(), width * height,
+        "output indices must match the image dimensions from source rows");
+
+    // Verify each output index maps to a valid palette entry
+    for &idx in &indices {
+        assert!((idx as usize) < pal.len(),
+            "every remapped index must reference a valid palette entry from current image");
+    }
+}
+
+#[test]
 fn r_callback_test() {
     use core::mem::MaybeUninit;
     use core::sync::atomic::AtomicU16;
